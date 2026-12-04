@@ -5,10 +5,12 @@ import { requireSession } from './middleware/requireSession'
 import { requireAdmin } from './middleware/requireAdmin'
 import { createApiKeyRoute, listApiKeysRoute, revokeApiKeyRoute } from './routes/apiKeys'
 import {
+  adminAccountsRoute,
   adminGetSettingsRoute,
   adminListRoute,
   adminPutSettingsRoute,
   adminRevokeRoute,
+  adminSetRoleRoute,
   adminSetTierRoute,
 } from './routes/admin'
 import { callbackRoute, loginRoute, logoutRoute } from './routes/oauth'
@@ -53,7 +55,9 @@ app.delete('/api/me/api-keys/:id', revokeApiKeyRoute)
 app.use('/api/admin/*', requireSession, requireAdmin)
 app.get('/api/admin/api-keys', adminListRoute)
 app.post('/api/admin/api-keys/:id/revoke', adminRevokeRoute)
+app.get('/api/admin/accounts', adminAccountsRoute)
 app.put('/api/admin/accounts/:discordId/tier', adminSetTierRoute)
+app.put('/api/admin/accounts/:discordId/role', adminSetRoleRoute)
 app.get('/api/admin/settings', adminGetSettingsRoute)
 app.put('/api/admin/settings', adminPutSettingsRoute)
 

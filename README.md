@@ -120,7 +120,13 @@ Discord IDs in `ADMIN_DISCORD_IDS` (`wrangler.toml`, comma-separated) get `isAdm
 | `GET /api/admin/api-keys` | Every user key with its account (Discord ID, username, display name, ScanLake userId, tier) and usage over 30 days (`requests24h/7d/30d`, `bytes30d`, `limited30d`, `lastUsedAt`, `daily[]`), the Gateway's other keys by owner (`internal`), summary counts, `settings` and the tier table. |
 | `POST /api/admin/api-keys/:id/revoke` | Revokes any key (204). |
 | `PUT /api/admin/accounts/:discordId/tier` `{ tier }` | `verified`, `trusted` or `blocked`. Rewrites the KV entries of the account's keys; `blocked` revokes them. |
+| `GET /api/admin/accounts` | Every account that has logged in with Discord, most recently seen first: names, avatar, ScanLake userIds, tier, role, `isAdmin`/`isAnalyst`, active keys, first login, last login, last seen, and live sessions by kind (browser, desktop). |
+| `PUT /api/admin/accounts/:discordId/role` `{ role }` | `member` or `analyst`. |
 | `GET` / `PUT /api/admin/settings` `{ issuing?, serving? }` | The on/off switch. |
+
+### Roles
+
+Every Discord login is a `member` (`accounts.role`, migration `0004_roles.sql`). An admin can make an account an `analyst`. `/api/me` returns `role` and `isAnalyst`, which is true for analysts and admins. Analysts may see the Dashboard map with every player's uploaded ship positions. The Dashboard's Pages Function checks `isAnalyst` by calling `/api/me` with the visitor's cookie, or with the desktop app's bearer token.
 
 Usage comes from the Analytics Engine dataset `USAGE_DATASET` (default `scanlake_gateway_usage`) that the Gateway writes one data point per request to, read through the `ANALYTICS_SQL` binding (no API token needed). That binding is remote only: under `wrangler dev` it queries the real account, and in tests it's never called. When it fails, the list still works with `usageAvailable: false` and `usageError`.
 

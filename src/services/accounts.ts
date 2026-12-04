@@ -1,5 +1,6 @@
 import type { Env, Me } from '../types'
-import { isTier } from '../apikeys/tiers'
+import { isTier, type Tier } from '../apikeys/tiers'
+import { canAnalyse, roleOf, type Role } from '../roles'
 import { deleteAccountKeys } from './apiKeys'
 import { avatarUrl, type DiscordUser } from './discord'
 import { nowS } from './session'
@@ -15,6 +16,7 @@ interface AccountRow {
   user_name: string
   org: string
   api_tier: string
+  role: string
 }
 
 /** Creates the account on first login, or refreshes the Discord name and avatar. */
@@ -37,7 +39,7 @@ export async function loadMe(db: D1Database, discordId: string, isAdmin: boolean
   const [account, ids] = await db.batch([
     db
       .prepare(
-        `SELECT discord_id, username, global_name, avatar, primary_user_id, user_name, org, api_tier
+        `SELECT discord_id, username, global_name, avatar, primary_user_id, user_name, org, api_tier, role
          FROM accounts WHERE discord_id = ?`,
       )
       .bind(discordId),
@@ -58,7 +60,90 @@ export async function loadMe(db: D1Database, discordId: string, isAdmin: boolean
     profile: { userName: row.user_name, org: row.org },
     apiTier: isTier(row.api_tier) ? row.api_tier : 'verified',
     isAdmin,
+    role: roleOf(row.role),
+    isAnalyst: canAnalyse(roleOf(row.role), isAdmin),
   }
+}
+
+/** One row of the admin's account list. */
+export interface AccountSummary {
+  discordId: string
+  username: string
+  globalName: string | null
+  avatarUrl: string | null
+  primaryUserId: string | null
+  userIds: number
+  profile: { userName: string; org: string }
+  tier: Tier
+  role: Role
+  isAdmin: boolean
+  isAnalyst: boolean
+  activeKeys: number
+  /** Unix seconds: first login, last login (newest session), last seen (newest session use) */
+  createdAt: number
+  lastLoginAt: number | null
+  lastSeenAt: number | null
+  /** Sessions that have not expired, by kind */
+  activeSessions: { cookie: number; desktop: number }
+}
+
+/** Every account that has logged in with Discord, most recently seen first. */
+export async function listAccounts(env: Env, isAdmin: (discordId: string) => boolean): Promise<AccountSummary[]> {
+  const now = nowS()
+  const { results } = await env.AUTH_DB.prepare(
+    `SELECT a.discord_id, a.username, a.global_name, a.avatar, a.primary_user_id, a.user_name, a.org,
+       a.api_tier, a.role, a.created_at,
+       (SELECT COUNT(*) FROM user_ids u WHERE u.discord_id = a.discord_id) AS user_ids,
+       (SELECT COUNT(*) FROM api_keys k WHERE k.discord_id = a.discord_id AND k.revoked_at IS NULL) AS active_keys,
+       (SELECT MAX(s.created_at) FROM sessions s WHERE s.discord_id = a.discord_id) AS last_login_at,
+       (SELECT MAX(COALESCE(s.last_used_at, s.created_at)) FROM sessions s WHERE s.discord_id = a.discord_id) AS last_seen_at,
+       (SELECT COUNT(*) FROM sessions s WHERE s.discord_id = a.discord_id AND s.expires_at > ?1 AND s.kind = 'cookie') AS cookie_sessions,
+       (SELECT COUNT(*) FROM sessions s WHERE s.discord_id = a.discord_id AND s.expires_at > ?1 AND s.kind = 'desktop') AS desktop_sessions
+     FROM accounts a
+     ORDER BY COALESCE(last_seen_at, a.updated_at) DESC, a.created_at DESC`,
+  )
+    .bind(now)
+    .all<AccountRow & {
+      created_at: number
+      user_ids: number
+      active_keys: number
+      last_login_at: number | null
+      last_seen_at: number | null
+      cookie_sessions: number
+      desktop_sessions: number
+    }>()
+
+  return results.map((row) => {
+    const role = roleOf(row.role)
+    const admin = isAdmin(row.discord_id)
+    return {
+      discordId: row.discord_id,
+      username: row.username,
+      globalName: row.global_name,
+      avatarUrl: avatarUrl(row.discord_id, row.avatar),
+      primaryUserId: row.primary_user_id,
+      userIds: row.user_ids,
+      profile: { userName: row.user_name, org: row.org },
+      tier: isTier(row.api_tier) ? row.api_tier : 'verified',
+      role,
+      isAdmin: admin,
+      isAnalyst: canAnalyse(role, admin),
+      activeKeys: row.active_keys,
+      createdAt: row.created_at,
+      lastLoginAt: row.last_login_at,
+      lastSeenAt: row.last_seen_at,
+      activeSessions: { cookie: row.cookie_sessions, desktop: row.desktop_sessions },
+    }
+  })
+}
+
+/** Sets the account's role; false when there is no such account. */
+export async function setRole(db: D1Database, discordId: string, role: Role): Promise<boolean> {
+  const result = await db
+    .prepare('UPDATE accounts SET role = ?, updated_at = ? WHERE discord_id = ?')
+    .bind(role, nowS(), discordId)
+    .run()
+  return result.meta.changes > 0
 }
 
 /**

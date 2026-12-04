@@ -1,4 +1,5 @@
 import type { Tier } from './apikeys/tiers'
+import type { Role } from './roles'
 
 export interface Env {
   AUTH_DB: D1Database
@@ -53,4 +54,8 @@ export interface Me {
   apiTier: Tier
   /** True for the Discord IDs in ADMIN_DISCORD_IDS: the Dashboard then shows its admin tab. */
   isAdmin: boolean
+  /** ScanLake role set by an admin: 'member' or 'analyst'. */
+  role: Role
+  /** True for analysts and admins: may see every player's uploaded positions (the map). */
+  isAnalyst: boolean
 }

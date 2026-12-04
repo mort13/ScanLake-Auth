@@ -4,6 +4,9 @@ import { TIERS, isTier } from '../apikeys/tiers'
 import { getSettings, putSettings, revokeKey, setTier, type ApiKeyRow } from '../services/apiKeys'
 import { loadUsage, type KeyUsage } from '../services/usage'
 import { readJson } from './me'
+import { listAccounts, setRole } from '../services/accounts'
+import { isAdminId } from '../middleware/requireAdmin'
+import { ROLES, canAnalyse, isRole } from '../roles'
 
 const KEY_ID_RE = /^[0-9a-f]{64}$/
 const DISCORD_ID_RE = /^\d{5,25}$/
@@ -93,6 +96,22 @@ export async function adminSetTierRoute(c: Context<AppEnv>) {
   if (!isTier(tier)) return c.json({ error: `tier must be one of ${Object.keys(TIERS).join(', ')}` }, 400)
   if (!(await setTier(c.env, discordId, tier))) return c.json({ error: 'Unknown account' }, 404)
   return c.json({ discordId, tier })
+}
+
+/** `GET /api/admin/accounts`: every account that has logged in with Discord, most recently seen first. */
+export async function adminAccountsRoute(c: Context<AppEnv>) {
+  const accounts = await listAccounts(c.env, (id) => isAdminId(c.env, id))
+  return c.json({ roles: ROLES, accounts })
+}
+
+/** `PUT /api/admin/accounts/:discordId/role { role }` */
+export async function adminSetRoleRoute(c: Context<AppEnv>) {
+  const discordId = c.req.param('discordId') ?? ''
+  const { role } = await readJson(c)
+  if (!DISCORD_ID_RE.test(discordId)) return c.json({ error: 'Unknown account' }, 404)
+  if (!isRole(role)) return c.json({ error: `role must be one of ${ROLES.join(', ')}` }, 400)
+  if (!(await setRole(c.env.AUTH_DB, discordId, role))) return c.json({ error: 'Unknown account' }, 404)
+  return c.json({ discordId, role, isAnalyst: canAnalyse(role, isAdminId(c.env, discordId)) })
 }
 
 /** `GET /api/admin/settings` */
