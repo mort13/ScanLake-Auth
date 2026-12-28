@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import type { AppEnv } from '../types'
 import { clearSessionCookie } from '../services/session'
 import { MAX_USER_IDS, deleteAccount, linkUserId, loadMe, saveProfile } from '../services/accounts'
+import { idKeyHash } from '../services/idKeys'
 import { isAdminId } from '../middleware/requireAdmin'
 
 // Same format the Store accepts for uploads
@@ -28,7 +29,10 @@ export async function getMeRoute(c: Context<AppEnv>) {
   return meResponse(c)
 }
 
-/** `POST /api/me/user-ids { userId }`: links a ScanLake userId to the account. */
+/**
+ * `POST /api/me/user-ids { userId, idKey? }`: links a ScanLake userId to the account and lets the
+ * device with that key upload under it. Also called for an ID that is already linked.
+ */
 export async function linkUserIdRoute(c: Context<AppEnv>) {
   const body = await readJson(c)
   const userId = typeof body.userId === 'string' ? body.userId.toLowerCase() : ''
@@ -36,9 +40,15 @@ export async function linkUserIdRoute(c: Context<AppEnv>) {
     return c.json({ error: 'Invalid or missing userId (must be UUID v4)' }, 400)
   }
 
-  const result = await linkUserId(c.env.AUTH_DB, c.get('discordId'), userId)
+  const keyHash = await idKeyHash(body.idKey)
+  if (body.idKey !== undefined && !keyHash) return c.json({ error: 'Invalid idKey' }, 400)
+
+  const result = await linkUserId(c.env.AUTH_DB, c.get('discordId'), userId, keyHash)
   if (result === 'taken') {
     return c.json({ error: 'This ID is already linked to another Discord account' }, 409)
+  }
+  if (result === 'other_device') {
+    return c.json({ error: 'This ID was first used on another device. Log in there to link it.' }, 409)
   }
   if (result === 'limit') {
     return c.json({ error: `An account can hold at most ${MAX_USER_IDS} IDs` }, 422)

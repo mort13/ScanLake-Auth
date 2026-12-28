@@ -34,7 +34,7 @@ A new app only has to be served from a `*.scanlake.rocks` subdomain; nothing cha
 | `GET /callback` | Discord redirects here. Creates the account and session, then redirects to `return_to`. |
 | `POST /logout` | Ends the session (204). |
 | `GET /api/me` | 401 when logged out, else `{ discord: { id, username, globalName, avatarUrl }, primaryUserId, userIds, profile: { userName, org } }`. |
-| `POST /api/me/user-ids` `{ userId }` | Links a ScanLake userId (UUID v4). The first linked ID becomes the primary. 409 if another account owns it, 422 above 20 IDs. Returns the updated `me`. |
+| `POST /api/me/user-ids` `{ userId, idKey? }` | Links a ScanLake userId (UUID v4) and lets the calling device upload under it, see [Protected IDs](#protected-ids). The first linked ID becomes the primary. 409 if another account owns it or it was first used on another device, 422 above 20 IDs. Returns the updated `me`. |
 | `PUT /api/me/profile` `{ userName, org }` | Stores the Capture profile (max 64 chars each). Returns the updated `me`. |
 | `DELETE /api/me` | Unlinks Discord: deletes the account, its linked IDs, its sessions (web and desktop) and its Gateway API keys (204). |
 | `GET /api/me/api-keys` | `{ tier, limits: { maxKeys, perMinute, perDay }, issuing, keys: [{ id, prefix, label, createdAt, revokedAt, revokedBy }] }`. See [Gateway API keys](#gateway-api-keys). |
@@ -47,10 +47,19 @@ A new app only has to be served from a `*.scanlake.rocks` subdomain; nothing cha
 
 Writes (`POST`/`PUT`/`DELETE`) are refused unless the `Origin` header is a ScanLake app. Exceptions: requests with an `Authorization` header (the cookie is never read for those, so there is nothing to forge) and `POST /desktop/token`.
 
-**Known limit:** userIds are public in the scan data, so the first account to link an ID owns it. Fix a wrong link by hand:
+## Protected IDs
+
+userIds are public in the scan data. Linking one to Discord protects it: from then on only the owner's devices can upload under it.
+
+- Every install (a Capture browser, a Desktop PC) makes a random **device key** (32 bytes, base64url) and keeps it next to its userId. Auth stores only the SHA-256, in `id_keys`, at most 20 per ID.
+- After login an app posts its userId with its key to `/api/me/user-ids`. That registers the device, also when the ID was linked before. Logging out doesn't remove it.
+- ScanLake Store asks `UploadIds.authorize(userId, keyHash)` (service binding) before it takes an upload: a linked ID needs a registered key, an unlinked one is open to everyone.
+- An unlinked ID remembers the first key it was used with, and only that device can link it. Deleting the account keeps the keys for the same reason.
+
+**Known limit:** an ID that was only ever used by app versions without a device key goes to the first account that links it. Fix a wrong link by hand (and delete the ID's rows in `id_keys`, or the wrong device keeps its key):
 
 ```bash
-npx wrangler d1 execute scanlake-auth --remote --command "DELETE FROM user_ids WHERE user_id = '<uuid>'"
+npx wrangler d1 execute scanlake-auth --remote --command "DELETE FROM user_ids WHERE user_id = '<uuid>'; DELETE FROM id_keys WHERE user_id = '<uuid>'"
 ```
 
 ## Desktop / native apps

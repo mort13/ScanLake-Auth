@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from 'cloudflare:workers'
 import { Hono } from 'hono'
 import type { AppEnv, Env } from './types'
 import { corsMiddleware, originGuard } from './middleware/cors'
@@ -16,6 +17,7 @@ import {
 import { callbackRoute, loginRoute, logoutRoute } from './routes/oauth'
 import { deleteMeRoute, getMeRoute, linkUserIdRoute, saveProfileRoute } from './routes/me'
 import { authorizeDecisionRoute, authorizePageRoute, desktopHeaders, tokenRoute } from './routes/desktop'
+import { authorizeUpload, type UploadDecision } from './services/idKeys'
 import { deleteExpiredSessions } from './services/session'
 
 const app = new Hono<AppEnv>()
@@ -63,6 +65,13 @@ app.put('/api/admin/settings', adminPutSettingsRoute)
 
 app.get('/', (c) => c.text('ScanLake Auth'))
 app.all('*', (c) => c.json({ error: 'Not found' }, 404))
+
+/** Called by ScanLake Store (service binding, not reachable from outside) for every upload. */
+export class UploadIds extends WorkerEntrypoint<Env> {
+  authorize(userId: string, keyHash: string | null): Promise<UploadDecision> {
+    return authorizeUpload(this.env.AUTH_DB, userId, keyHash)
+  }
+}
 
 export default {
   fetch: app.fetch,

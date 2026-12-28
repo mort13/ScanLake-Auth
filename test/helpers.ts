@@ -28,6 +28,7 @@ export async function resetDb(): Promise<void> {
     db.prepare('DELETE FROM desktop_codes'),
     db.prepare('DELETE FROM sessions'),
     db.prepare('DELETE FROM user_ids'),
+    db.prepare('DELETE FROM id_keys'),
     db.prepare('DELETE FROM accounts'),
   ])
 }

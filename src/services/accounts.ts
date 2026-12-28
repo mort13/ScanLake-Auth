@@ -3,6 +3,7 @@ import { isTier, type Tier } from '../apikeys/tiers'
 import { canAnalyse, roleOf, type Role } from '../roles'
 import { deleteAccountKeys } from './apiKeys'
 import { avatarUrl, type DiscordUser } from './discord'
+import { addIdKey, mayLink } from './idKeys'
 import { nowS } from './session'
 
 export const MAX_USER_IDS = 20
@@ -148,18 +149,27 @@ export async function setRole(db: D1Database, discordId: string, role: Role): Pr
 
 /**
  * Links a ScanLake userId to the account; the first linked ID becomes the primary.
- * 'taken' means another account already owns the ID.
+ * 'taken' means another account already owns the ID, 'other_device' that it was used with a
+ * device key that is not this one. `keyHash` (null from older apps) is the calling device's
+ * key: once the ID is the account's, that device may upload under it. Linking an ID again
+ * is how each further device registers itself.
  */
 export async function linkUserId(
   db: D1Database,
   discordId: string,
   userId: string,
-): Promise<'linked' | 'taken' | 'limit'> {
+  keyHash: string | null = null,
+): Promise<'linked' | 'taken' | 'other_device' | 'limit'> {
   const owner = await db
     .prepare('SELECT discord_id FROM user_ids WHERE user_id = ?')
     .bind(userId)
     .first<{ discord_id: string }>()
-  if (owner) return owner.discord_id === discordId ? 'linked' : 'taken'
+  if (owner) {
+    if (owner.discord_id !== discordId) return 'taken'
+    if (keyHash) await addIdKey(db, userId, keyHash)
+    return 'linked'
+  }
+  if (!(await mayLink(db, userId, keyHash))) return 'other_device'
 
   const count = await db
     .prepare('SELECT COUNT(*) AS n FROM user_ids WHERE discord_id = ?')
@@ -181,7 +191,8 @@ export async function linkUserId(
       .bind(discordId, userId, now),
   ])
   // Someone linked the ID between the check and the insert: report who owns it now
-  if (!insert.meta.changes) return linkUserId(db, discordId, userId)
+  if (!insert.meta.changes) return linkUserId(db, discordId, userId, keyHash)
+  if (keyHash) await addIdKey(db, userId, keyHash)
   return 'linked'
 }
 
@@ -201,6 +212,8 @@ export async function saveProfile(
  * Removes everything stored about the Discord user: account, linked IDs, sessions
  * (web and desktop), unused desktop login codes, and Gateway API keys (their KV
  * entries first, so the keys stop working even if the D1 batch fails).
+ * Device keys (`id_keys`) stay: they say nothing about the user, and without them a stranger
+ * could link the freed IDs.
  */
 export async function deleteAccount(env: Env, discordId: string): Promise<void> {
   const db = env.AUTH_DB
